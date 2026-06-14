@@ -1,0 +1,37 @@
+PEGASE V17 - SITE CONNECTE MULTI-ORDINATEURS
+
+OBJECTIF
+Cette version fonctionne avec un poste serveur central. Tous les ordinateurs se connectent au meme site PEGASE et voient les memes donnees.
+
+INSTALLATION SIMPLE SUR UN PC SERVEUR
+1. Installer Node.js LTS depuis le site officiel nodejs.org
+2. Dezipper ce dossier PEGASE sur le PC qui restera allume
+3. Double-cliquer sur DEMARRER_WINDOWS.bat
+4. Laisser la fenetre ouverte
+
+CREER LE PREMIER ADMIN
+1. Au premier lancement, ouvrir le fichier CODE_INSTALLATION.txt qui apparait dans le dossier
+2. Sur le PC serveur, ouvrir dans le navigateur :
+   http://localhost:3000/setup?code=LE_CODE_DU_FICHIER
+3. Creer le compte admin
+4. Ensuite l'adresse normale est :
+   http://localhost:3000
+
+CONNEXION DEPUIS LES AUTRES ORDINATEURS
+1. Sur le serveur, ouvrir Invite de commandes puis taper : ipconfig
+2. Noter l'adresse IPv4, par exemple 192.168.1.50
+3. Depuis les autres postes, ouvrir :
+   http://192.168.1.50:3000
+
+IMPORTANT
+- Il n'y a aucun mot de passe admin par defaut.
+- Les agents ne peuvent pas creer de compte depuis la page de connexion.
+- Seul l'admin cree les utilisateurs depuis Administration.
+- Les donnees sont stockees dans pegase-db.json sur le serveur.
+- Faire une copie reguliere de pegase-db.json pour sauvegarde.
+
+SI CA NE MARCHE PAS DEPUIS UN AUTRE PC
+- Verifier que le PC serveur est allume
+- Verifier que DEMARRER_WINDOWS.bat est toujours ouvert
+- Autoriser Node.js dans le pare-feu Windows
+- Verifier que les PC sont sur le meme reseau

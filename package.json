@@ -1,0 +1,48 @@
+const http=require('http'), fs=require('fs'), path=require('path'), crypto=require('crypto');
+const PORT=process.env.PORT||3000;
+const DATA_DIR=process.env.DATA_DIR||__dirname;
+if(!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR,{recursive:true});
+const DB=path.join(DATA_DIR,'pegase-db.json'), SETUP_FILE=path.join(DATA_DIR,'CODE_INSTALLATION.txt');
+const DEFAULT_INDICATIFS=['TV ALPHA','TV BRAVO','TV CHARLY','TV DELTA','TC ECHO','TV HOTEL','TV INDIA','TM MIKE','TP PAPA','TV VICTOR'];
+const DEFAULT_INTER=['Patrouille','Contrôle routier','Accident','Différend','Assistance','Interpellation','Surveillance'];
+function defaultDb(){return {users:[],crews:[],crewIndicatifs:DEFAULT_INDICATIFS,interventionChoices:DEFAULT_INTER,logs:[],notes:{}}}
+function uid(){return crypto.randomBytes(8).toString('hex')}
+function read(){try{return JSON.parse(fs.readFileSync(DB,'utf8'))}catch(e){let d=defaultDb();write(d);return d}}
+function write(d){fs.writeFileSync(DB,JSON.stringify(d,null,2))}
+function send(res,code,obj,type='application/json'){res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store'});res.end(type==='application/json'?JSON.stringify(obj):obj)}
+function body(req){return new Promise(r=>{let b='';req.on('data',c=>b+=c);req.on('end',()=>{try{r(JSON.parse(b||'{}'))}catch(e){r({})}})})}
+function setupCode(){try{return fs.readFileSync(SETUP_FILE,'utf8').trim()}catch(e){let c=crypto.randomBytes(3).toString('hex').toUpperCase();fs.writeFileSync(SETUP_FILE,c);return c}}
+const sessions=new Map();
+function current(req){let t=(req.headers.authorization||'').replace('Bearer ','');return sessions.get(t)}
+function clean(d){return {...d,users:d.users.map(u=>({id:u.id,username:u.username,name:u.name,role:u.role}))}}
+function log(d,u,msg){d.logs.unshift({id:uid(),date:new Date().toISOString(),user:u?u.name:'Système',msg});d.logs=d.logs.slice(0,300)}
+const server=http.createServer(async(req,res)=>{let url=new URL(req.url,'http://x');
+ if(url.pathname==='/'){return send(res,200,fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),'text/html;charset=utf-8')}
+ if(url.pathname==='/logo.png'){return send(res,200,fs.readFileSync(path.join(__dirname,'logo.png')),'image/png')}
+ let d=read();
+ if(url.pathname==='/setup'&&req.method==='GET'){
+   if(d.users.length) return send(res,403,'<h1>Installation déjà effectuée</h1><p>La création du premier administrateur est désactivée.</p>','text/html;charset=utf-8');
+   if(url.searchParams.get('code')!==setupCode()) return send(res,403,'<h1>Code installation requis</h1><p>Ouvrez CODE_INSTALLATION.txt sur le serveur et ajoutez ?code=CODE à l'adresse.</p>','text/html;charset=utf-8');
+   return send(res,200,`<!doctype html><html lang="fr"><meta charset="utf-8"><title>Installation PEGASE</title><body style="font-family:Arial;background:#07111f;color:white;display:grid;place-items:center;min-height:100vh"><form method="post" action="/api/setup-admin" style="background:#0d1b2f;padding:22px;border-radius:16px;width:360px"><h1>Créer le premier administrateur</h1><input type="hidden" name="code" value="${setupCode()}"><input name="name" placeholder="Nom affiché" required style="width:100%;padding:10px;margin:6px 0"><input name="username" placeholder="Identifiant admin" required style="width:100%;padding:10px;margin:6px 0"><input name="password" type="password" placeholder="Mot de passe" required style="width:100%;padding:10px;margin:6px 0"><button style="width:100%;padding:10px;margin-top:8px">Créer l'admin</button></form></body></html>`,'text/html;charset=utf-8')
+ }
+ if(url.pathname==='/api/setup-admin'&&req.method==='POST'){
+   if(d.users.length) return send(res,403,'Installation déjà effectuée','text/plain;charset=utf-8');
+   let raw=''; req.on('data',c=>raw+=c); return req.on('end',()=>{let f=new URLSearchParams(raw); if(f.get('code')!==setupCode()) return send(res,403,'Code incorrect','text/plain;charset=utf-8'); d.users.push({id:uid(),username:f.get('username'),password:f.get('password'),name:f.get('name'),role:'admin'}); log(d,{name:'Installation'},'Création du premier administrateur'); write(d); send(res,200,'<h1>Administrateur créé</h1><p>Vous pouvez maintenant retourner sur / et vous connecter.</p>','text/html;charset=utf-8')})
+ }
+ if(url.pathname==='/api/login'&&req.method==='POST'){let b=await body(req),u=d.users.find(x=>x.username===b.username&&x.password===b.password);if(!d.users.length)return send(res,401,{error:'Aucun compte créé. Installation admin nécessaire sur le serveur.'});if(!u)return send(res,401,{error:'Identifiants incorrects'});let token=uid();sessions.set(token,{id:u.id,username:u.username,name:u.name,role:u.role});return send(res,200,{token,user:{id:u.id,username:u.username,name:u.name,role:u.role}})}
+ let u=current(req); if(!u) return send(res,401,{error:'Session expirée'});
+ if(url.pathname==='/api/data'&&req.method==='GET'){return send(res,200,{...clean(d),myNotes:d.notes[u.username]||'',me:u})}
+ if(url.pathname==='/api/logout'&&req.method==='POST'){let t=(req.headers.authorization||'').replace('Bearer ','');sessions.delete(t);return send(res,200,{ok:true})}
+ let b=req.method==='POST'?await body(req):{};
+ if(url.pathname==='/api/notes'){d.notes[u.username]=String(b.notes||'');write(d);return send(res,200,{ok:true})}
+ const admin=u.role==='admin', sup=admin||u.role==='superviseur';
+ if(url.pathname==='/api/users'&&req.method==='POST'){if(!admin)return send(res,403,{error:'Admin uniquement'}); if(!b.username||!b.password||!b.name)return send(res,400,{error:'Champs manquants'}); if(d.users.some(x=>x.username===b.username))return send(res,400,{error:'Identifiant déjà utilisé'});d.users.push({id:uid(),username:b.username,password:b.password,name:b.name,role:b.role||'operateur'});log(d,u,'Création utilisateur '+b.username);write(d);return send(res,200,{ok:true})}
+ if(url.pathname==='/api/users/delete'&&req.method==='POST'){if(!admin)return send(res,403,{error:'Admin uniquement'});d.users=d.users.filter(x=>x.id!==b.id||x.role==='admin'&&d.users.filter(y=>y.role==='admin').length<=1);log(d,u,'Suppression utilisateur');write(d);return send(res,200,{ok:true})}
+ if(url.pathname==='/api/password'&&req.method==='POST'){let me=d.users.find(x=>x.id===u.id); if(!me||me.password!==b.oldPass)return send(res,400,{error:'Ancien mot de passe incorrect'});me.password=b.newPass;log(d,u,'Changement mot de passe');write(d);return send(res,200,{ok:true})}
+ if(url.pathname==='/api/crew/save'&&req.method==='POST'){if(!sup&&b.create)return send(res,403,{error:'Accès refusé'});let c=d.crews.find(x=>x.id===b.id); if(!c){c={id:uid(),status:'dispo',intervention:''};d.crews.push(c)} Object.assign(c,{indicatif:b.indicatif,mats:b.mats||[],observations:b.observations||'',status:b.status||c.status,intervention:b.intervention||c.intervention||''});log(d,u,'Enregistrement équipage '+c.indicatif);write(d);return send(res,200,{ok:true})}
+ if(url.pathname==='/api/crew/delete'&&req.method==='POST'){if(!sup)return send(res,403,{error:'Accès refusé'});let c=d.crews.find(x=>x.id===b.id);d.crews=d.crews.filter(x=>x.id!==b.id);log(d,u,'Suppression équipage '+(c?c.indicatif:''));write(d);return send(res,200,{ok:true})}
+ if(url.pathname==='/api/crew/status'&&req.method==='POST'){let c=d.crews.find(x=>x.id===b.id);if(!c)return send(res,404,{error:'Introuvable'});c.status=b.status;c.intervention=b.status==='indispo'?(b.intervention||''):'';log(d,u,c.indicatif+' passe '+(b.status==='dispo'?'DISPONIBLE':'INDISPONIBLE')+(c.intervention?' / '+c.intervention:''));write(d);return send(res,200,{ok:true})}
+ if(url.pathname==='/api/settings'&&req.method==='POST'){if(!admin)return send(res,403,{error:'Admin uniquement'}); if(b.crewIndicatifs)d.crewIndicatifs=b.crewIndicatifs; if(b.interventionChoices)d.interventionChoices=b.interventionChoices; log(d,u,'Modification paramètres');write(d);return send(res,200,{ok:true})}
+ send(res,404,{error:'Route inconnue'});
+});
+server.listen(PORT,()=>console.log('PEGASE lancé : http://localhost:'+PORT));
